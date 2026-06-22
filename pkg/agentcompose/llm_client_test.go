@@ -116,9 +116,12 @@ func testLLMClientGenerateHandlesSuccessAndFailures(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":{"message":"bad request"}}`))
 	}))
 	t.Cleanup(failureServer.Close)
-	client.config.LLMAPIEndpoint = failureServer.URL
-	client.client = failureServer.Client()
-	if _, err := client.Generate(ctx, "prompt", "model-a", ""); err == nil || !strings.Contains(err.Error(), "bad request") {
+	failureClient := &LLMClient{
+		config:   &appconfig.Config{LLMAPIEndpoint: failureServer.URL, LLMAPIKey: "fallback-key", LLMModel: "model-a"},
+		configDB: newTestConfigStore(t),
+		client:   failureServer.Client(),
+	}
+	if _, err := failureClient.Generate(ctx, "prompt", "model-a", ""); err == nil || !strings.Contains(err.Error(), "bad request") {
 		t.Fatalf("Generate(failure response) error = %v, want bad request", err)
 	}
 }
@@ -407,7 +410,7 @@ func TestLoaderRunHostLLMChatCompletionsProtocol(t *testing.T) {
 	}
 	host := &loaderRunHost{
 		manager: manager,
-		loader: Loader{Summary: LoaderSummary{ID: "loader-1"}},
+		loader:  Loader{Summary: LoaderSummary{ID: "loader-1"}},
 		run:     &LoaderRunSummary{ID: "run-1", LoaderID: "loader-1"},
 	}
 

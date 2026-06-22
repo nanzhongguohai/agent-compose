@@ -53,6 +53,7 @@ func (s *Service) prepareProjectRun(ctx context.Context, run ProjectRunRecord, r
 		agent.EnvItems,
 		sessionEnvItemsFromV2(requestEnv),
 	)
+	envItems = filterPersistedRuntimeEnv(envItems)
 	workspace, err := s.prepareProjectRunWorkspace(ctx, run, project, composeWorkspaceSpecFromV2(spec.GetWorkspace()), composeWorkspaceSpecFromV2(agentSpec.GetWorkspace()))
 	if err != nil {
 		return ProjectRunPreparation{}, err

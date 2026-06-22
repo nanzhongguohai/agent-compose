@@ -847,6 +847,7 @@ func (h *loaderRunHost) Agent(ctx context.Context, prompt string, request Loader
 	}
 
 	agent := normalizeAgentKind(request.Agent)
+	model := ""
 	if agent == "" {
 		agentDefinition, err := h.manager.loaderAgentDefinition(ctx, h.loader)
 		if err != nil {
@@ -854,6 +855,7 @@ func (h *loaderRunHost) Agent(ctx context.Context, prompt string, request Loader
 		}
 		if agentDefinition != nil {
 			agent = normalizeAgentKind(agentDefinition.Provider)
+			model = agentDefinition.Model
 		}
 	}
 	if agent == "" {
@@ -865,6 +867,7 @@ func (h *loaderRunHost) Agent(ctx context.Context, prompt string, request Loader
 
 	cell, _, _, execErr := h.manager.executor.ExecuteAgentRequest(ctx, session, ExecuteAgentRequest{
 		Agent:            agent,
+		Model:            model,
 		Message:          prompt,
 		Timeout:          request.Timeout,
 		OutputSchemaJSON: request.OutputSchema,
@@ -1189,6 +1192,7 @@ func (m *LoaderManager) ensureLoaderSessionWithOptions(ctx context.Context, load
 	}
 	envItems = mergeEnvItems(envItems, loader.EnvItems)
 	envItems = mergeEnvItems(envItems, request.SessionEnv)
+	envItems = filterPersistedRuntimeEnv(envItems)
 	capabilityVars, capabilityTags := buildCapabilityGatewaySessionVars(capabilityGatewayProxyTarget(m.cap), loader.Summary.CapsetIDs)
 	envItems = mergeEnvItems(envItems, capabilityVars)
 	tags := []SessionTag{{Name: "origin", Value: "loader"}, {Name: "loader_id", Value: loader.Summary.ID}, {Name: "loader_name", Value: loader.Summary.Name}}

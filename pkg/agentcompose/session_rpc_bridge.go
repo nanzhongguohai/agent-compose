@@ -179,6 +179,7 @@ func (b *SessionRPCBridge) createSession(ctx context.Context, req *connect.Reque
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	envItems = mergeEnvItems(globalEnvItems, envItems)
+	envItems = filterPersistedRuntimeEnv(envItems)
 	capabilityVars, capabilityTags := buildCapabilityGatewaySessionVars(capabilityGatewayProxyTarget(b.cap), req.Msg.GetCapsetIds())
 	envItems = mergeEnvItems(envItems, capabilityVars)
 	tags = append(tags, capabilityTags...)
@@ -315,6 +316,9 @@ func (b *SessionRPCBridge) reconcileSessionRuntimeState(ctx context.Context, ses
 	session.Summary.VMStatus = VMStatusStopped
 	if err := b.store.UpdateSession(ctx, session); err != nil {
 		return nil, err
+	}
+	if b.configDB != nil {
+		_ = b.configDB.RevokeLLMFacadeTokensForSession(ctx, session.Summary.ID)
 	}
 	b.streams.PublishSessionUpdated(&session.Summary)
 	b.notifyDashboard("session_updated")
