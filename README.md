@@ -144,8 +144,9 @@ Top-level fields:
 Common agent fields:
 
 - `provider`, `model`, `system_prompt`: guest agent settings (`provider` selects
-  the guest CLI runner; `model` is passed to that agent runtime). Supported guest
-  providers are `codex`, `claude`, and `gemini`. Daemon-side LLM calls
+  the guest CLI runner; `model` is passed to provider runtimes that support
+  explicit model selection). Supported guest providers are `codex`, `claude`,
+  `gemini`, and `opencode`. Daemon-side LLM calls
   (`LLMService`, `scheduler.llm`) use `LLM_MODEL` instead.
 - `image`: guest image reference.
 - `driver`: runtime driver override. Supported drivers are `boxlite`, `docker`,
@@ -264,7 +265,7 @@ Important variables include:
 ### Agent providers
 
 Guest agent sessions run provider CLIs inside the guest container
-(`agent-compose-runtime-js`). API keys for Codex, Claude, and Gemini must be
+(`agent-compose-runtime-js`). API keys for Codex, Claude, Gemini, and OpenCode must be
 supplied as session or global environment variables (for example through the UI:
 Settings -> Global environment variables), not only in the daemon `.env`.
 
@@ -273,6 +274,7 @@ Settings -> Global environment variables), not only in the daemon `.env`.
 | `codex` | `OPENAI_API_KEY` or provider-specific keys in `assets/.codex/config.toml` | Uses Codex CLI/SDK in the guest image |
 | `claude` | `ANTHROPIC_API_KEY` | Uses Claude Code CLI in the guest image |
 | `gemini` | `GEMINI_API_KEY` | Uses Gemini CLI in the guest image |
+| `opencode` | Provider-specific keys for the selected OpenCode model, for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` | Uses OpenCode CLI in the guest image |
 
 After changing guest runtime code or provider support, rebuild the guest image:
 

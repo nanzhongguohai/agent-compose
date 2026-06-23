@@ -407,7 +407,7 @@ func TestLoaderRunHostLLMChatCompletionsProtocol(t *testing.T) {
 	}
 	host := &loaderRunHost{
 		manager: manager,
-		loader: Loader{Summary: LoaderSummary{ID: "loader-1"}},
+		loader:  Loader{Summary: LoaderSummary{ID: "loader-1"}},
 		run:     &LoaderRunSummary{ID: "run-1", LoaderID: "loader-1"},
 	}
 

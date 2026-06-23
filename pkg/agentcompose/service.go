@@ -729,8 +729,13 @@ func (s *Service) SendAgentMessage(ctx context.Context, req *connect.Request[age
 	if message == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("message is required"))
 	}
-	agent := s.resolveSessionAgentProvider(ctx, session, req.Msg.GetAgent())
-	cell, userEvent, assistantEvent, err := s.executor.ExecuteAgent(ctx, session, agent, message)
+	agentConfig := s.resolveSessionAgentConfig(ctx, session, req.Msg.GetAgent())
+	cell, userEvent, assistantEvent, err := s.executor.ExecuteAgentRequest(ctx, session, ExecuteAgentRequest{
+		Agent:        agentConfig.Provider,
+		Model:        agentConfig.Model,
+		SystemPrompt: agentConfig.SystemPrompt,
+		Message:      message,
+	})
 	_ = cell
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -752,7 +757,7 @@ func (s *Service) SendAgentMessageStream(ctx context.Context, req *connect.Reque
 	if message == "" {
 		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("message is required"))
 	}
-	agent := s.resolveSessionAgentProvider(ctx, session, req.Msg.GetAgent())
+	agentConfig := s.resolveSessionAgentConfig(ctx, session, req.Msg.GetAgent())
 
 	streamErr := func(sendErr error) error {
 		if sendErr == nil {
@@ -761,22 +766,28 @@ func (s *Service) SendAgentMessageStream(ctx context.Context, req *connect.Reque
 		return connect.NewError(connect.CodeUnknown, sendErr)
 	}
 
-	cell, userEvent, assistantEvent, err := s.executor.ExecuteAgentStream(ctx, session, agent, message, AgentExecutionStream{
-		OnStart: func(cell NotebookCell) error {
-			return streamErr(stream.Send(&agentcomposev1.SendAgentMessageStreamResponse{
-				EventType: agentcomposev1.SendAgentMessageStreamEventType_SEND_AGENT_MESSAGE_STREAM_EVENT_TYPE_STARTED,
-				Session:   toProtoSessionSummary(&session.Summary),
-				Run:       toProtoAgentRun(cell),
-				RunId:     cell.ID,
-			}))
-		},
-		OnChunk: func(cellID string, chunk ExecChunk) error {
-			return streamErr(stream.Send(&agentcomposev1.SendAgentMessageStreamResponse{
-				EventType: agentcomposev1.SendAgentMessageStreamEventType_SEND_AGENT_MESSAGE_STREAM_EVENT_TYPE_OUTPUT,
-				RunId:     cellID,
-				Chunk:     chunk.Text,
-				IsStderr:  chunk.IsStderr,
-			}))
+	cell, userEvent, assistantEvent, err := s.executor.ExecuteAgentRequest(ctx, session, ExecuteAgentRequest{
+		Agent:        agentConfig.Provider,
+		Model:        agentConfig.Model,
+		SystemPrompt: agentConfig.SystemPrompt,
+		Message:      message,
+		Stream: AgentExecutionStream{
+			OnStart: func(cell NotebookCell) error {
+				return streamErr(stream.Send(&agentcomposev1.SendAgentMessageStreamResponse{
+					EventType: agentcomposev1.SendAgentMessageStreamEventType_SEND_AGENT_MESSAGE_STREAM_EVENT_TYPE_STARTED,
+					Session:   toProtoSessionSummary(&session.Summary),
+					Run:       toProtoAgentRun(cell),
+					RunId:     cell.ID,
+				}))
+			},
+			OnChunk: func(cellID string, chunk ExecChunk) error {
+				return streamErr(stream.Send(&agentcomposev1.SendAgentMessageStreamResponse{
+					EventType: agentcomposev1.SendAgentMessageStreamEventType_SEND_AGENT_MESSAGE_STREAM_EVENT_TYPE_OUTPUT,
+					RunId:     cellID,
+					Chunk:     chunk.Text,
+					IsStderr:  chunk.IsStderr,
+				}))
+			},
 		},
 	})
 	if err != nil {
@@ -797,23 +808,39 @@ func (s *Service) SendAgentMessageStream(ctx context.Context, req *connect.Reque
 	}))
 }
 
-func (s *Service) resolveSessionAgentProvider(ctx context.Context, session *Session, requested string) string {
+type agentExecutionConfig struct {
+	Provider     string
+	Model        string
+	SystemPrompt string
+}
+
+func (s *Service) resolveSessionAgentConfig(ctx context.Context, session *Session, requested string) agentExecutionConfig {
 	provider := normalizeAgentKind(requested)
+	config := agentExecutionConfig{Provider: provider}
 	if session == nil {
-		return provider
+		return config
 	}
 	agentID := sessionTagValue(session.Summary.Tags, agentSessionTagID)
-	if agentID == "" || !sessionHasAgentTag(session, agentID) {
-		return provider
+	if agentID == "" || !sessionHasAgentTag(session, agentID) || s.configDB == nil {
+		return config
 	}
 	agent, err := s.configDB.GetAgentDefinition(ctx, agentID)
 	if err != nil {
-		return provider
+		return config
 	}
-	if saved := normalizeAgentKind(agent.Provider); saved != "" {
-		return saved
+	return agentExecutionConfigFromDefinition(agent, provider)
+}
+
+func agentExecutionConfigFromDefinition(agent AgentDefinition, fallbackProvider string) agentExecutionConfig {
+	provider := normalizeAgentKind(agent.Provider)
+	if provider == "" {
+		provider = normalizeAgentKind(fallbackProvider)
 	}
-	return provider
+	return agentExecutionConfig{
+		Provider:     provider,
+		Model:        strings.TrimSpace(agent.Model),
+		SystemPrompt: strings.TrimSpace(agent.SystemPrompt),
+	}
 }
 
 func sessionTagValue(tags []SessionTag, name string) string {
@@ -880,6 +907,8 @@ func normalizeAgentKind(agent string) string {
 		return "claude"
 	case "gemini", "gemini-cli", "gemini_cli":
 		return "gemini"
+	case "opencode", "open-code", "open_code":
+		return "opencode"
 	default:
 		return agent
 	}
@@ -947,6 +976,24 @@ func writeAgentOutputSchemaFile(config *appconfig.Config, session *Session, agen
 		return "", fmt.Errorf("write agent schema file: %w", err)
 	}
 	return filepath.Join(config.GuestStateRoot, "agents", "schemas", name), nil
+}
+
+func writeAgentSystemPromptFile(config *appconfig.Config, session *Session, agent, systemPrompt string) (string, error) {
+	systemPrompt = strings.TrimSpace(systemPrompt)
+	if systemPrompt == "" {
+		return "", nil
+	}
+	hostSessionDir := filepath.Dir(session.Summary.WorkspacePath)
+	promptDir := filepath.Join(hostSessionDir, "state", "agents", "system-prompts")
+	if err := os.MkdirAll(promptDir, 0o755); err != nil {
+		return "", fmt.Errorf("create agent system prompt dir: %w", err)
+	}
+	name := fmt.Sprintf("%s-%d.txt", normalizeAgentKind(agent), time.Now().UTC().UnixNano())
+	hostPath := filepath.Join(promptDir, name)
+	if err := os.WriteFile(hostPath, []byte(systemPrompt), 0o644); err != nil {
+		return "", fmt.Errorf("write agent system prompt file: %w", err)
+	}
+	return filepath.Join(config.GuestStateRoot, "agents", "system-prompts", name), nil
 }
 
 func findAgentExecPayload(raw string) (agentExecResponse, bool) {
@@ -1249,10 +1296,11 @@ func sanitizeAgentExecResult(result ExecResult) ExecResult {
 	return cleaned
 }
 
-func (e *Executor) executeAgentRun(ctx context.Context, session *Session, agent, message, outputSchemaJSON string, stream ExecStreamWriter) (ExecResult, AgentRunResult, error) {
+func (e *Executor) executeAgentRun(ctx context.Context, session *Session, agent, model, systemPrompt, message, outputSchemaJSON string, stream ExecStreamWriter) (ExecResult, AgentRunResult, error) {
 	if session.Summary.VMStatus != VMStatusRunning {
 		return ExecResult{}, AgentRunResult{}, fmt.Errorf("session is not running")
 	}
+	appconfig.ApplyDefaultGuestPaths(e.config)
 	vmState, err := e.store.GetVMState(session.Summary.ID)
 	if err != nil {
 		return ExecResult{}, AgentRunResult{}, err
@@ -1265,11 +1313,15 @@ func (e *Executor) executeAgentRun(ctx context.Context, session *Session, agent,
 	if err != nil {
 		return ExecResult{}, AgentRunResult{}, err
 	}
+	systemPromptPath, err := writeAgentSystemPromptFile(e.config, session, agent, systemPrompt)
+	if err != nil {
+		return ExecResult{}, AgentRunResult{}, err
+	}
 	runtime, err := e.runtimes.ForSession(session)
 	if err != nil {
 		return ExecResult{}, AgentRunResult{}, err
 	}
-	result, err := runtime.ExecStream(ctx, session, vmState, buildAgentExecSpec(e.config, session, agent, promptPath, schemaPath), stream)
+	result, err := runtime.ExecStream(ctx, session, vmState, buildAgentExecSpec(e.config, session, agent, model, promptPath, schemaPath, systemPromptPath), stream)
 	if err != nil {
 		return sanitizeAgentExecResult(result), AgentRunResult{}, err
 	}
@@ -1280,7 +1332,7 @@ func (e *Executor) executeAgentRun(ctx context.Context, session *Session, agent,
 	return sanitizeAgentExecResult(result), parsed, nil
 }
 
-func buildAgentExecSpec(config *appconfig.Config, session *Session, agent, promptPath, schemaPath string) ExecSpec {
+func buildAgentExecSpec(config *appconfig.Config, session *Session, agent, model, promptPath, schemaPath, systemPromptPath string) ExecSpec {
 	appconfig.ApplyDefaultGuestPaths(config)
 	agentHome := guestSessionHome(config)
 	env := buildSessionExecEnv(config, session, agentHome)
@@ -1291,6 +1343,12 @@ func buildAgentExecSpec(config *appconfig.Config, session *Session, agent, promp
 		" --state-root " + shellQuote(config.GuestStateRoot) +
 		" --workspace " + shellQuote(config.GuestWorkspacePath) +
 		" --home " + shellQuote(agentHome)
+	if strings.TrimSpace(model) != "" {
+		promptCommand += " --model " + shellQuote(strings.TrimSpace(model))
+	}
+	if strings.TrimSpace(systemPromptPath) != "" {
+		promptCommand += " --system-prompt-file " + shellQuote(systemPromptPath)
+	}
 	if strings.TrimSpace(schemaPath) != "" {
 		promptCommand += " --output-schema-file " + shellQuote(schemaPath)
 	}

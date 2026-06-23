@@ -7,6 +7,7 @@ import { normalizeProvider } from "./provider.js";
 import { ClaudeRunner } from "./runners/claude.js";
 import { CodexRunner } from "./runners/codex.js";
 import { GeminiRunner } from "./runners/gemini.js";
+import { OpenCodeRunner } from "./runners/opencode.js";
 import type { AgentResult, RuntimeJsonSchema } from "./types.js";
 
 export interface PromptCommandOptions {
@@ -15,6 +16,8 @@ export interface PromptCommandOptions {
   stateRoot?: string;
   workspace?: string;
   home?: string;
+  model?: string;
+  systemPromptFile?: string;
   outputSchemaFile?: string;
 }
 
@@ -32,16 +35,32 @@ export async function runPromptCommand(commandOptions: PromptCommandOptions): Pr
   }
 
   const promptText = await readText(path.resolve(messageFile));
+  const systemPrompt = commandOptions.systemPromptFile
+    ? await readText(path.resolve(commandOptions.systemPromptFile))
+    : "";
   const outputSchema = commandOptions.outputSchemaFile
     ? parseOutputSchema(await readText(path.resolve(commandOptions.outputSchemaFile)))
     : undefined;
   const mpi = await readMpiContext(stateRoot);
-  const options = { provider, stateRoot, workspace, home, runtimeRoot: mpi.runtimeRoot, mpiContext: mpi.context, outputSchema };
+  const options = {
+    provider,
+    model: commandOptions.model,
+    systemPrompt,
+    stateRoot,
+    workspace,
+    home,
+    runtimeRoot: mpi.runtimeRoot,
+    mpiContext: mpi.context,
+    outputSchema,
+  };
   if (provider === "codex") {
     return await new CodexRunner(options).runPrompt(promptText);
   }
   if (provider === "claude") {
     return await new ClaudeRunner(options).runPrompt(promptText);
+  }
+  if (provider === "opencode") {
+    return await new OpenCodeRunner(options).runPrompt(promptText);
   }
   return await new GeminiRunner(options).runPrompt(promptText);
 }

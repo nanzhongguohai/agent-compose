@@ -107,7 +107,7 @@ func (s *Service) runProjectAgent(ctx context.Context, msg *agentcomposev2.RunAg
 	if err != nil {
 		return ProjectRunRecord{}, nil, connect.NewError(connect.CodeInternal, err)
 	}
-	agentProvider, err := s.projectRunAgentProvider(ctx, run)
+	agentConfig, err := s.projectRunAgentConfig(ctx, run)
 	if err != nil {
 		run, markErr := coordinator.MarkFailed(ctx, ProjectRunTransitionRequest{
 			RunID:     run.RunID,
@@ -134,7 +134,9 @@ func (s *Service) runProjectAgent(ctx context.Context, msg *agentcomposev2.RunAg
 		return run, err, nil
 	}
 	cell, _, _, execErr := s.executor.ExecuteAgentRequest(ctx, sessionResult.Session, ExecuteAgentRequest{
-		Agent:            agentProvider,
+		Agent:            agentConfig.Provider,
+		Model:            agentConfig.Model,
+		SystemPrompt:     agentConfig.SystemPrompt,
 		Message:          msg.GetPrompt(),
 		OutputSchemaJSON: msg.GetOutputSchemaJson(),
 		Stream:           projectRunAgentExecutionStream(run, stream),
@@ -156,16 +158,16 @@ func (s *Service) runProjectAgent(ctx context.Context, msg *agentcomposev2.RunAg
 	return run, nil, nil
 }
 
-func (s *Service) projectRunAgentProvider(ctx context.Context, run ProjectRunRecord) (string, error) {
+func (s *Service) projectRunAgentConfig(ctx context.Context, run ProjectRunRecord) (agentExecutionConfig, error) {
 	agent, err := s.configDB.GetAgentDefinition(ctx, run.ManagedAgentID)
 	if err != nil {
-		return "", fmt.Errorf("resolve managed agent definition %s: %w", run.ManagedAgentID, err)
+		return agentExecutionConfig{}, fmt.Errorf("resolve managed agent definition %s: %w", run.ManagedAgentID, err)
 	}
-	provider := normalizeAgentKind(agent.Provider)
-	if provider == "" {
-		provider = defaultAgentProvider
+	config := agentExecutionConfigFromDefinition(agent, defaultAgentProvider)
+	if config.Provider == "" {
+		config.Provider = defaultAgentProvider
 	}
-	return provider, nil
+	return config, nil
 }
 
 func projectRunAgentExecutionStream(run ProjectRunRecord, sink *projectRunStreamSink) AgentExecutionStream {

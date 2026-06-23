@@ -39,6 +39,8 @@ type AgentExecutionStream struct {
 
 type ExecuteAgentRequest struct {
 	Agent            string
+	Model            string
+	SystemPrompt     string
 	Message          string
 	Timeout          time.Duration
 	OutputSchemaJSON string
@@ -703,6 +705,8 @@ func shouldIncludeAgentJSONL(path, provider, sessionID string) bool {
 
 func (e *Executor) executeAgent(ctx context.Context, session *Session, request ExecuteAgentRequest) (NotebookCell, SessionEvent, SessionEvent, error) {
 	agent := request.Agent
+	model := strings.TrimSpace(request.Model)
+	systemPrompt := strings.TrimSpace(request.SystemPrompt)
 	message := request.Message
 	stream := request.Stream
 	message = strings.TrimSpace(message)
@@ -845,7 +849,7 @@ func (e *Executor) executeAgent(ctx context.Context, session *Session, request E
 		}
 	}
 
-	execResult, result, err := e.executeAgentRun(execCtx, session, agent, message, request.OutputSchemaJSON, streamWriter)
+	execResult, result, err := e.executeAgentRun(execCtx, session, agent, model, systemPrompt, message, request.OutputSchemaJSON, streamWriter)
 	streamErrMu.Lock()
 	deferredStreamErr := streamErr
 	streamErrMu.Unlock()
